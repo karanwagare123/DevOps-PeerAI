@@ -1,0 +1,136 @@
+# Starter pipeline
+# Start with a minimal pipeline that you can customize to build and deploy your code.
+# Add steps that build, run tests, deploy, and more:
+# https://aka.ms/yaml
+
+trigger:
+- none
+
+variables:
+  - group: 'devops-infra'
+
+stages:
+- stage: Build
+
+  jobs:
+  - job: Build
+    pool: 
+      vmImage: 'ubuntu-latest'
+
+    steps:
+    #####Download Terrascan package / Install
+    - script: |
+              curl --location https://github.com/accurics/terrascan/releases/download/v1.3.1/terrascan_1.3.1_Linux_x86_64.tar.gz --output terrascan.tar.gz
+              tar -xvf terrascan.tar.gz
+              install terrascan /usr/local/bin  
+      displayName: 'download-terrascan'
+
+    #####Perform Terrascan for Repository
+    - script: |
+        terrascan scan -t azure -i terraform
+      workingDirectory: terraform
+      displayName: terrascan 
+
+    ##### Publish Artifacts
+    - task: PublishBuildArtifacts@1
+      displayName: 'Publish Artifact: drop'
+      inputs:
+        PathtoPublish: terraform
+
+
+######################### Deploy to Dev ########################
+- stage: DeploymentDev
+  variables:
+  - template: variable/dev.yaml
+  dependsOn: Build
+  jobs:
+  - deployment: DeploymentDev
+    pool: 
+      vmImage: 'ubuntu-latest'
+    environment: approval   # <-- approval happens here
+    strategy:
+        runOnce:
+          deploy:
+
+            steps:     
+            - task: DownloadBuildArtifacts@1
+              inputs:
+                buildType: 'current'
+                downloadType: 'single'
+                artifactName: 'drop'
+                downloadPath: '$(System.ArtifactsDirectory)'   
+
+            - script: |
+                ls
+              workingDirectory: '$(System.ArtifactsDirectory)'   
+              displayName: list files  
+            
+            - task: ms-devlabs.custom-terraform-tasks.custom-terraform-installer-task.TerraformInstaller@1
+              displayName: 'Install Terraform latest'
+
+            - script: |
+                terraform init -lock=false  -backend-config="key=$(environment).terraform.tfstate"
+              workingDirectory: '$(System.ArtifactsDirectory)/drop'
+              displayName: terraform-init
+
+            - script: |
+                terraform plan -lock=false -var-file="terraform-$(environment).tfvars"
+              workingDirectory: '$(System.ArtifactsDirectory)/drop'
+              displayName: terraform-plan 
+
+
+            - script: |
+                terraform apply -lock=false -auto-approve -var-file="terraform-$(environment).tfvars"
+              workingDirectory: '$(System.ArtifactsDirectory)/drop'
+              displayName: terraform-apply
+
+
+
+
+######################### Deploy to Prod ########################
+- stage: DeploymentProd
+  variables:
+  - template: variable/prod.yaml
+  dependsOn: DeploymentDev
+  jobs:
+  - deployment: DeploymentProd
+    pool: 
+      vmImage: 'ubuntu-latest'
+    environment: approval   # <-- approval happens here
+    strategy:
+        runOnce:
+          deploy:
+
+            steps:     
+            - task: DownloadBuildArtifacts@1
+              inputs:
+                buildType: 'current'
+                downloadType: 'single'
+                artifactName: 'drop'
+                downloadPath: '$(System.ArtifactsDirectory)'   
+
+            - script: |
+                ls
+              workingDirectory: '$(System.ArtifactsDirectory)'   
+              displayName: list files  
+            
+            - task: ms-devlabs.custom-terraform-tasks.custom-terraform-installer-task.TerraformInstaller@1
+              displayName: 'Install Terraform latest'
+
+            - script: |
+                terraform init   -backend-config="key=$(environment).terraform.tfstate"
+              workingDirectory: '$(System.ArtifactsDirectory)/drop'
+              displayName: terraform-init
+
+            - script: |
+                terraform plan -lock=false -var-file="terraform-$(environment).tfvars"
+              workingDirectory: '$(System.ArtifactsDirectory)/drop'
+              displayName: terraform-plan 
+
+
+            - script: |
+                terraform apply -lock=false -auto-approve -var-file="terraform-$(environment).tfvars"
+              workingDirectory: '$(System.ArtifactsDirectory)/drop'
+              displayName: terraform-apply
+
+
